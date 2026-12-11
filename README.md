@@ -88,7 +88,4 @@ Authors:
 
 ---
 
-MeteoSaver is developed at the [Vrije Universiteit Brussel (VUB)](https://www.vub.be)
-([original repository](https://github.com/VUB-HYDR/MeteoSaver)), with
-additional development by the
-[Ghent Centre for Digital Humanities](https://www.ghentcdh.ugent.be) — Ghent University.
+MeteoSaver is developed at the [Vrije Universiteit Brussel (VUB)](https://www.vub.be) ([original repository](https://github.com/VUB-HYDR/MeteoSaver)), with additional development by the [Ghent Centre for Digital Humanities](https://www.ghentcdh.ugent.be) — Ghent University.
