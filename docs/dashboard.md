@@ -198,7 +198,9 @@ and column layout for the data formatting, run mode, number of processors,
 Tesseract paths, ...) are edited in a text editor, in a run settings file of
 your own (never in the default). Each setting is explained by the comments
 in the file. Save the settings once from the dashboard under a name, then
-edit that file; select it again in **RUN SETTINGS** to reload it.
+edit that file; select it again in **RUN SETTINGS** to reload it. See
+[Editing the run settings by hand](command_line.md#editing-the-run-settings-by-hand)
+for an overview of the sections.
 
 ### Saving the settings
 
@@ -345,5 +347,4 @@ METEOSAVER_CONFIG=configurations/run_settings/<name>.ini \
   uv run python src/main.py --stages transcription qaqc formatting
 ```
 
-See [Run without the dashboard](../README.md#run-without-the-dashboard) in the
-README.
+See [Running MeteoSaver from the command line](command_line.md).

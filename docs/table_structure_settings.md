@@ -191,7 +191,7 @@ date and pentad number) off it, so only the data cells remain (blue).
 
 | Setting | What it does |
 | --- | --- |
-| `crop_top`, `crop_bottom`, `crop_left`, `crop_right` | Pixels cut off each side of the outline. A larger `crop_top` moves the top edge down, a larger `crop_left` moves the left edge right, and so on. Easiest set by dragging the edges of the blue crop. |
+| `crop_top`, `crop_bottom`, `crop_left`, `crop_right` | Pixels cut off each side of the outline. A larger `crop_top` moves the top edge down, a larger `crop_left` moves the left edge right, and so on. Easiest set by dragging the edges of the blue crop. Older settings files call them `clip_up`, `clip_down`, `clip_left` and `clip_right`, which are still read. |
 | `max_table_width`, `max_table_height` | Largest expected size of the outline. A larger outline (for example the page border) is taken as a failed detection, and a fixed crop around the centre of the sheet is used instead. |
 
 The label of the blue crop says how the table was found: *detected*, or a
