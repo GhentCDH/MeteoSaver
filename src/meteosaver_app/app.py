@@ -3,9 +3,11 @@
 The settings are in configurations/ (see config_file.py): the run settings are edited here; the table settings (table and cell
 detection, row grouping) are chosen here but tuned in the Table Structure Recognition Settings (src/heuristic_viewer.py, started
 with the button under TABLE SETTINGS or with uv run table_settings). The two default files are
-never changed: changed run settings are saved under a name, as configurations/run_settings/<name>.ini. """
+never changed: changed run settings are saved under a name, as configurations/run_settings/<name>.ini. Changed default run
+settings can still be run without saving them: the run then uses a temporary copy, and the dashboard warns that they are not saved. """
 
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -18,6 +20,7 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.timer import Timer
+from textual.css.query import NoMatches
 from textual.widgets import Button, Checkbox, Footer, Input, Label, RichLog, Select, Static
 
 from image_discovery import find_sheets
@@ -33,6 +36,7 @@ from meteosaver_app.config_file import (
     save_as,
     settings_names,
     settings_path,
+    unsaved_copy,
     write_values,
 )
 from meteosaver_app.pipeline_runner import (
@@ -55,7 +59,7 @@ from meteosaver_app.pipeline_runner import (
 from meteosaver_app.splash import BANNER, BootSplashScreen, HIGHLIGHT_CONFIG, LoopingEffectLabel
 from meteosaver_app.theme import (
     ABORTED, ACCENT, BASE, BORDER, DARK, DONE, FAILED, LEFT_COLUMN_WIDTH, LOG_STYLES, PANEL_BG,
-    RUNNING, SKIPPED, METEO_THEME,
+    RUNNING, SKIPPED, WARNING, METEO_THEME,
 )
 
 OCR_MODELS = ["GLM-OCR", "Tesseract-OCR", "EasyOCR"]
@@ -181,6 +185,23 @@ class MeteoSaverApp(App):
     #table-structure-btn {{
         width: 100%;
         margin-bottom: 1;
+    }}
+
+    #save-btn {{
+        width: 100%;
+    }}
+
+    /* Shown while the settings on screen differ from the selected run settings file */
+    #unsaved-warning {{
+        display: none;
+        width: 100%;  /* wraps within the panel, instead of running off it */
+        color: {WARNING};
+        text-style: bold;
+        margin-top: 1;
+    }}
+
+    #unsaved-warning.visible {{
+        display: block;
     }}
 
     Input {{
@@ -331,6 +352,8 @@ class MeteoSaverApp(App):
         self._is_quitting = False
         self._table_settings_timer: Timer | None = None
         self._shown_table_settings: list[tuple[str, str]] = []
+        self._run_config_path: Path = config_path  # the run settings the pipeline is started with: the selected file, or an unsaved copy
+        self._unsaved_dir: Path | None = None  # the folder of the temporary copy of the last unsaved run, removed at the next run or on quit
 
     # -- layout --
 
@@ -372,7 +395,9 @@ class MeteoSaverApp(App):
                         yield Label("RUN SETTINGS (configurations/run_settings/)")
                         yield Select(self._run_settings_options(), value=str(self.config_path), allow_blank=False, id="run-settings-select")
                         yield Label("SAVE RUN SETTINGS AS (name)")
-                        yield ClipboardInput(placeholder="required to change the default run settings", id="save-as-input")
+                        yield ClipboardInput(placeholder="required to save changes to the default run settings", id="save-as-input")
+                        yield Button("SAVE RUN SETTINGS", id="save-btn")
+                        yield Label("", id="unsaved-warning")
 
                         yield Label("OCR", classes="subsection-title")
                         yield Label("OCR/HTR model")
@@ -429,10 +454,12 @@ class MeteoSaverApp(App):
         table_select.set_options(self._table_settings_options())
         table_select.value = self._table_settings_name()
         self._update_glm_inputs()
+        self._update_unsaved_warning()
         self._log(f"Run settings: {path}", "dim")
 
     def on_mount(self) -> None:
         self._update_glm_inputs()
+        self._update_unsaved_warning()
         self.push_screen(BootSplashScreen(), self._after_splash)
 
     def _value(self, widget_id: str) -> str:
@@ -457,7 +484,8 @@ class MeteoSaverApp(App):
             self._log_check("Tesseract", tesseract_available())
         self._log("")
         self._log("Ready. Check the settings, toggle stages, press RUN PIPELINE.")
-        self._log("Changed settings are saved when a run starts: the default run settings only under a new name (SAVE RUN SETTINGS AS).", "dim")
+        self._log("Changed settings are saved with SAVE RUN SETTINGS, or when a run starts. The default run settings are never changed: "
+                  "save changes to them under a name (SAVE RUN SETTINGS AS), or run them unsaved.", "dim")
 
     def _check_images(self, images: Path) -> bool:
         """ Logs what the search for images finds, the same search main.py does. False if there is nothing to run on. """
@@ -491,6 +519,10 @@ class MeteoSaverApp(App):
             self._update_glm_inputs()
         elif event.select.id == "run-settings-select" and event.value != str(self.config_path):
             self._load_run_settings(Path(event.value))
+        self._update_unsaved_warning()
+
+    def on_input_changed(self, _event: Input.Changed) -> None:
+        self._update_unsaved_warning()
 
     def _update_glm_inputs(self) -> None:
         # The GLM-OCR settings only apply while GLM-OCR is the selected model
@@ -500,94 +532,142 @@ class MeteoSaverApp(App):
 
     # -- settings --
 
-    def _collect_settings(self) -> dict[tuple[str, str], str] | None:
-        """ The settings as they are on screen, keyed by (section, key) of the configuration file.
-            Logs what is wrong and returns None if they cannot be used for a run. """
-        images = self._value("images-input")
+    def _screen_settings(self) -> dict[tuple[str, str], str]:
+        """ The settings as they are on screen, keyed by (section, key) of the configuration file, without any checks. """
         results = self._value("results-input")
         ocr_model = self.query_one("#ocr-model-select", Select).value
-        transcribing = self.stages[0].checkbox.value
-        reviewing = any(stage.key == "review" and stage.checkbox.value for stage in self.stages)
-
-        if reviewing and ocr_model != "GLM-OCR":
-            self._log("[ FAIL ] The review page shows the text as read by GLM-OCR: select the GLM-OCR model, or switch the review page off.", "fail")
-            return None
-        if not images or not results:
-            self._log("[ FAIL ] The IMAGES and RESULTS directories are required.", "fail")
-            return None
-        if not self._check_images(self._path(images)):
-            return None
-
         settings = {
-            ("Directories", "full_datadir"): images,
+            ("Directories", "full_datadir"): self._value("images-input"),
             ("Transcription", "ocr_model"): ocr_model,
             ("General", "table_settings"): self.query_one("#table-settings-select", Select).value,
         }
-        if os.path.normpath(results) != results_directory(self.config):
+        if results and os.path.normpath(results) != results_directory(self.config):
             settings.update(output_directories(self.config, results))
+        if ocr_model == "GLM-OCR":
+            settings[("Transcription", "glm_model")] = self._value("glm-model-input")
+            settings[("Transcription", "glm_batch_size")] = self._value("glm-batch-input")
+        for widget_id, key in (("max-temperature-input", "max_temperature_threshold"),
+                               ("min-temperature-input", "min_temperature_threshold"),
+                               ("uncertainty-margin-input", "uncertainty_margin")):
+            settings[("QAQC", key)] = self._value(widget_id)
+        return settings
+
+    def _changed_settings(self, settings: dict[tuple[str, str], str]) -> dict[tuple[str, str], str]:
+        """ The settings that differ from the selected run settings file. """
+        return {k: v for k, v in settings.items() if self.config.get(*k, fallback=None) is None or self.config.get(*k).strip() != v}
+
+    def _update_unsaved_warning(self) -> None:
+        """ Shows, under the run settings, whether the settings on screen are saved in the selected file. """
+        try:
+            warning = self.query_one("#unsaved-warning", Label)
+            changed = self._changed_settings(self._screen_settings())
+        except NoMatches:  # while the dashboard is still being built
+            return
+        if not changed:
+            warning.remove_class("visible")
+            return
+        if is_default(self.config_path):
+            text = ("⚠ UNSAVED CHANGES to the default run settings. RUN PIPELINE uses them without saving them; "
+                    "to keep them, give a name and press SAVE RUN SETTINGS.")
+        else:
+            text = f"⚠ UNSAVED CHANGES: saved into {self.config_path.name} with SAVE RUN SETTINGS, or when the run starts."
+        warning.update(text)
+        warning.add_class("visible")
+
+    def _collect_settings(self, for_run: bool = True) -> dict[tuple[str, str], str] | None:
+        """ The settings on screen (see _screen_settings), checked. Logs what is wrong and returns None if they cannot be used:
+            for a run (for_run), or to be saved (the checks that only matter for a run, such as whether images are found, are skipped). """
+        settings = self._screen_settings()
+        images = settings[("Directories", "full_datadir")]
+        results = self._value("results-input")
+        ocr_model = settings[("Transcription", "ocr_model")]
+
+        if for_run:
+            transcribing = self.stages[0].checkbox.value
+            reviewing = any(stage.key == "review" and stage.checkbox.value for stage in self.stages)
+            if reviewing and ocr_model != "GLM-OCR":
+                self._log("[ FAIL ] The review page shows the text as read by GLM-OCR: select the GLM-OCR model, or switch the review page off.", "fail")
+                return None
+        if not images or not results:
+            self._log("[ FAIL ] The IMAGES and RESULTS directories are required.", "fail")
+            return None
+        if for_run and not self._check_images(self._path(images)):
+            return None
 
         if ocr_model == "GLM-OCR":
-            glm_model = self._value("glm-model-input")
-            batch_size = self._value("glm-batch-input")
+            glm_model = settings[("Transcription", "glm_model")]
+            batch_size = settings[("Transcription", "glm_batch_size")]
             if not HF_MODEL_ID.fullmatch(glm_model):
                 self._log(f"[ FAIL ] The GLM-OCR model must be a Hugging Face model ID like {DEFAULT_GLM_MODEL}: {glm_model or '(empty)'}", "fail")
                 return None
             if not (batch_size.isdigit() and int(batch_size) > 0):
                 self._log(f"[ FAIL ] GLM-OCR batch size must be a positive number: {batch_size}", "fail")
                 return None
-            settings[("Transcription", "glm_model")] = glm_model
-            settings[("Transcription", "glm_batch_size")] = batch_size
-        elif ocr_model == "Tesseract-OCR" and transcribing and not tesseract_available():
+        elif for_run and ocr_model == "Tesseract-OCR" and transcribing and not tesseract_available():
             self._log("[ FAIL ] Tesseract-OCR is selected, but the tesseract program was not found.", "fail")
             return None
 
-        for name, widget_id, key in (
-            ("Maximum temperature", "max-temperature-input", "max_temperature_threshold"),
-            ("Minimum temperature", "min-temperature-input", "min_temperature_threshold"),
-            ("Uncertainty margin", "uncertainty-margin-input", "uncertainty_margin"),
-        ):
-            value = self._value(widget_id)
+        for name, key in (("Maximum temperature", "max_temperature_threshold"),
+                          ("Minimum temperature", "min_temperature_threshold"),
+                          ("Uncertainty margin", "uncertainty_margin")):
+            value = settings[("QAQC", key)]
             try:
                 float(value)
             except ValueError:
                 self._log(f"[ FAIL ] {name} must be a number: {value}", "fail")
                 return None
-            settings[("QAQC", key)] = value
         if float(settings[("QAQC", "min_temperature_threshold")]) >= float(settings[("QAQC", "max_temperature_threshold")]):
             self._log("[ FAIL ] The minimum temperature must be below the maximum temperature.", "fail")
             return None
         return settings
 
-    def _save_settings(self, settings: dict[tuple[str, str], str]) -> bool:
-        """ Saves the settings before a run. With a name in SAVE RUN SETTINGS AS, they are saved as a new file
-            configurations/run_settings/<name>.ini (a copy of the selected file); otherwise into the selected file, unless that
-            is the default, which is never changed. Logs what is wrong and returns False if the run cannot start. """
+    def _save_settings(self, settings: dict[tuple[str, str], str], for_run: bool) -> Path | None:
+        """ Saves the settings. With a name in SAVE RUN SETTINGS AS, they are saved as a new file configurations/run_settings/<name>.ini
+            (a copy of the selected file); otherwise into the selected file, unless that is the default, which is never changed.
+            Changed default settings without a name are, for a run (for_run), written to a temporary copy that the run uses, with a
+            warning that they are not saved; for SAVE RUN SETTINGS, a name is asked for.
+            Returns the run settings file to run with, or None (with what is wrong logged) if nothing could be saved. """
         name = self._value("save-as-input")
         if name:
             try:
                 target = settings_path(RUN_SETTINGS_DIR, name)
             except ValueError as e:
                 self._log(f"[ FAIL ] SAVE RUN SETTINGS AS: {e}", "fail")
-                return False
+                return None
             if target.exists() and target.resolve() != self.config_path.resolve():
                 self._log(f"[ FAIL ] Run settings named '{target.stem}' already exist: select them in RUN SETTINGS, or choose another name.", "fail")
-                return False
+                return None
             if is_default(target):
                 self._log(f"[ FAIL ] {target.name} is the default and is never changed: choose another name.", "fail")
-                return False
+                return None
             changes = save_as(self.config_path, target, settings)
             self._log(f"Run settings saved as {target}", "ok")
         else:
             target = self.config_path
-            changed = {k: v for k, v in settings.items() if self.config.get(*k, fallback=None) is None or self.config.get(*k).strip() != v}
+            changed = self._changed_settings(settings)
             if is_default(target):
-                if changed:
-                    self._log("[ FAIL ] The default run settings are never changed. Give a name in SAVE RUN SETTINGS AS to save the changed "
-                              "settings as new run settings: " + ", ".join(f"{key} = {value}" for (_, key), value in changed.items()), "fail")
+                if not changed:
+                    if not for_run:
+                        self._log("Nothing to save: the settings are those of the default run settings.", "dim")
+                    return target
+                listed = ", ".join(f"{key} = {value}" for (_, key), value in changed.items())
+                if not for_run:
+                    self._log("[ FAIL ] The default run settings are never changed. Give a name in SAVE RUN SETTINGS AS to save the "
+                              f"changed settings as new run settings: {listed}", "fail")
                     self.query_one("#save-as-input", Input).focus()
-                    return False
-                return True
+                    return None
+                unsaved = unsaved_copy(target, settings)
+                self._unsaved_dir = unsaved.parent
+                self._log(f"[ WARN ] These settings are NOT SAVED: the run uses the default run settings with these changes: {listed}. "
+                          "To keep them, give a name in SAVE RUN SETTINGS AS and press SAVE RUN SETTINGS.", "warn")
+                self.notify("The changed default run settings are used for this run, but they are not saved.",
+                            title="SETTINGS NOT SAVED", severity="warning", timeout=10)
+                return unsaved
             changes = write_values(target, settings)
+            if not changes and not for_run:
+                self._log(f"Nothing to save: {target.name} already has these settings.", "dim")
+            elif changes:
+                self._log(f"Run settings saved in {target}", "ok")
 
         for key, old, new in changes:
             self._log(f"Saved {key} = {new}  (was {old or 'not set'})", "dim")
@@ -598,7 +678,17 @@ class MeteoSaverApp(App):
             select.value = str(target)
             self.query_one("#save-as-input", Input).value = ""
         self.config = read_config(self.config_path)
-        return True
+        self._update_unsaved_warning()
+        return target
+
+    def _save_button(self) -> None:
+        settings = self._collect_settings(for_run=False)
+        if settings is None:
+            return
+        try:
+            self._save_settings(settings, for_run=False)
+        except (OSError, KeyError) as e:
+            self._log(f"[ FAIL ] Could not save the settings: {e}", "fail")
 
     # -- run / abort --
 
@@ -609,6 +699,8 @@ class MeteoSaverApp(App):
             self._abort_pipeline()
         elif event.button.id == "table-structure-btn":
             self._open_table_structure_settings()
+        elif event.button.id == "save-btn":
+            self._save_button()
 
     def _open_table_structure_settings(self) -> None:
         """ Starts the Table Structure Recognition Settings (the detection viewer, src/heuristic_viewer.py), which opens its
@@ -683,12 +775,15 @@ class MeteoSaverApp(App):
             return
 
         self._log("\n=== PIPELINE START ===", "header")
+        self._remove_unsaved_copy()
         try:
-            if not self._save_settings(settings):
-                return
+            run_config = self._save_settings(settings, for_run=True)
         except (OSError, KeyError) as e:
             self._log(f"[ FAIL ] Could not save the settings: {e}", "fail")
             return
+        if run_config is None:
+            return
+        self._run_config_path = run_config
 
         for stage in self.stages:
             stage.errors = 0
@@ -731,7 +826,7 @@ class MeteoSaverApp(App):
                 command = build_pipeline_command([stage.key for stage in selected])
                 self.call_from_thread(self._log, f"$ {' '.join(command)}", "dim")
                 # Child stdout is a pipe, so Python would block-buffer it without this flag.
-                env = {**os.environ, "PYTHONUNBUFFERED": "1", "METEOSAVER_CONFIG": str(self.config_path)}
+                env = {**os.environ, "PYTHONUNBUFFERED": "1", "METEOSAVER_CONFIG": str(self._run_config_path)}
                 self._process = subprocess.Popen(
                     command, cwd=REPO_ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
                 )
@@ -884,9 +979,15 @@ class MeteoSaverApp(App):
         self.query_one("#run-btn", Button).disabled = False
         self.query_one("#abort-btn", Button).disabled = True
 
+    def _remove_unsaved_copy(self) -> None:
+        if self._unsaved_dir is not None:
+            shutil.rmtree(self._unsaved_dir, ignore_errors=True)
+            self._unsaved_dir = None
+
     def action_quit(self) -> None:
         self._is_quitting = True
         for process in (self._process, self._viewer):
             if process is not None and process.poll() is None:
                 process.terminate()
+        self._remove_unsaved_copy()
         self.exit()

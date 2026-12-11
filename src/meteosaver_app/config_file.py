@@ -5,6 +5,7 @@ Values are written line by line rather than through configparser, which would dr
 import configparser
 import os
 import re
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -106,6 +107,15 @@ def save_as(source: Path, target: Path, values: dict[tuple[str, str], str]) -> l
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("\n".join([header, "", *lines]), encoding="utf-8")
     return write_values(target, values)
+
+def unsaved_copy(source: Path, values: dict[tuple[str, str], str]) -> Path:
+    """ A temporary copy of source with the given values, outside configurations/, for a run with settings that are not saved
+        (changed default run settings). The caller removes its folder (the parent of the returned path) when it is no longer needed. """
+    folder = Path(tempfile.mkdtemp(prefix="meteosaver_unsaved_"))
+    target = folder / f"{Path(source).stem}_unsaved.ini"
+    save_as(source, target, values)
+    return target
+
 
 # The directories MeteoSaver writes to. In the dashboard they are set together, as one results directory.
 OUTPUT_DIRECTORY_KEYS = [

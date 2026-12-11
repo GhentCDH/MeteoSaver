@@ -5,6 +5,13 @@ structured hydroclimate data. It detects tables and cells in scanned sheets,
 reads the cells with an OCR/HTR model, applies QA/QC checks, and can format
 the results for analysis or upload.
 
+## Documentation
+
+- [Installing MeteoSaver](docs/installation.md): full installation with uv,
+  or with Python and pip
+- [Using the dashboard](docs/dashboard.md)
+- [Using the Table Structure Recognition Settings](docs/table_structure_settings.md)
+
 ## Quick start
 
 ### 1. Install the environment
@@ -72,13 +79,15 @@ stages to run, and the settings: the table settings first (with a
 **TABLE STRUCTURE RECOGNITION SETTINGS** button that opens the page to tune
 them), then the run settings with their OCR and QA/QC values. Start the
 pipeline and follow its progress and log output on the right. Changed settings are saved
-when a run starts: into the selected run settings file, or, for the default
-(which is never changed), only as new run settings under the name given in
-**SAVE RUN SETTINGS AS**. The table settings are only chosen in the dashboard;
+with **SAVE RUN SETTINGS**, or when a run starts: into the selected run settings file, or,
+for the default (which is never changed), only as new run settings under the name given in
+**SAVE RUN SETTINGS AS**. Changed default settings can also be run straight away without a
+name: the run then uses them unsaved, and the dashboard warns that they are not saved
+(see [Saving the settings](docs/dashboard.md#saving-the-settings)). The table settings are only chosen in the dashboard;
 they are tuned in the Table Structure Recognition Settings. Settings not shown in the dashboard
 are edited in a copy of the run settings file.
 
-![1793700026809](assets/README/1793700026809.png)
+![The MeteoSaver dashboard](assets/README/install-system-check.png)
 
 
 To start with other run settings:
@@ -262,7 +271,8 @@ machine-specific paths still need to be updated.
   final formatting and export.
 - [`src/validation.py`](src/validation.py): comparison with manual
   transcriptions.
-- [`docs/`](docs/): workflow diagrams and data-formatting references.
+- [`docs/`](docs/): user guides (installation, dashboard, Table Structure
+  Recognition Settings).
 
 ## License and authors
 
