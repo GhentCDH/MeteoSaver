@@ -5,140 +5,112 @@ import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.cluster import KMeans
 
-def detect_lines(image, kernel_size, iterations):
-    '''
-    Detects lines in an image using morphological operations and returns the contours of the detected lines.
+BINARIZED_INTERPOLATION = cv2.INTER_NEAREST
 
-    This function processes an input image to detect lines by applying binary thresholding followed by a series of morphological operations (erosion and dilation). It first converts the image to grayscale if necessary, then uses a rectangular structuring element to enhance line structures in the image. The resulting lines are detected by finding contours on the processed image.
+
+def find_deskew_angle(image_in_grayscale, max_angle=3.0, start_angle=0.0):
+    '''
+    Finds the rotation that makes the ruled horizontal lines of a sheet horizontal.
+
+    The long horizontal strokes (the ruled lines) are taken from a smaller copy of the sheet, which is then rotated over a range of
+    angles: at the right angle the lines fall on single pixel rows, so the profile of ink per row is sharpest. The angle is searched
+    in steps of 0.1 degree, then 0.02 degree around the best one. The search covers start_angle +- max_angle: a start angle set by
+    hand for a batch of similar sheets (e.g. all photographed slightly rotated) lets the search stay narrow, so that it does not lock
+    onto a wrong angle further away.
 
     Parameters
     --------------
-    image : 
-        The input image in which lines are to be detected. The image can be in grayscale or BGR format; if in BGR format, it will be converted to grayscale.
-    
-    kernel_size : tuple of int
-        The size of the structuring element used for the morphological operations. This tuple determines the dimensions of the rectangular kernel (width, height) that will be used for erosion and dilation.
-    
-    iterations : int
-        The number of times the morphological operations (erosion and dilation) will be applied. Increasing the number of iterations can help to connect broken lines or separate closely spaced lines.
+    image_in_grayscale : numpy.ndarray
+        The sheet in grayscale (or BGR, which is converted).
+    max_angle : float
+        Largest difference (degrees, either way) from start_angle that is searched. A best angle at the end of that range is taken
+        as unreliable (e.g. a sheet without ruled lines).
+    start_angle : float
+        The centre of the search (degrees, counter-clockwise).
 
     Returns
     --------------
-    contours : list of numpy.ndarray
-        A list of contours representing the detected lines in the image. Each contour is an array of points that outline a detected line.
+    angle : float
+        The rotation in degrees, counter-clockwise, as for cv2.getRotationMatrix2D. start_angle if it is unreliable.
+    reliable : bool
+        False if the best angle was at the end of the searched range.
     '''
+    gray = cv2.cvtColor(image_in_grayscale, cv2.COLOR_BGR2GRAY) if image_in_grayscale.ndim == 3 else image_in_grayscale
+    scale = min(1.0, 1500 / max(gray.shape[:2]))
+    small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else gray
+    ink = cv2.adaptiveThreshold(small, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 25, 10)
+    lines = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (15, 1)))  # horizontal strokes only
+    h, w = lines.shape
+    centre = (w / 2, h / 2)
+
+    def sharpness(angle):
+        M = cv2.getRotationMatrix2D(centre, angle, 1.0)
+        rotated = cv2.warpAffine(lines, M, (w, h), flags=cv2.INTER_NEAREST, borderValue=0)
+        profile = rotated[int(h * 0.15):int(h * 0.85), int(w * 0.15):int(w * 0.85)].sum(axis=1, dtype=np.float64)  # the centre: no rotated borders
+        return float(np.square(np.diff(profile)).sum())
+
+    max_angle, start_angle = abs(float(max_angle)), float(start_angle)
+    if max_angle == 0:
+        return start_angle, True
+    coarse_step = 0.1
+    best = max(start_angle + np.arange(-max_angle, max_angle + 1e-9, coarse_step), key=sharpness)
+    if abs(best - start_angle) > max_angle - coarse_step:
+        return start_angle, False
+    best = max(np.arange(best - coarse_step, best + coarse_step + 1e-9, 0.02), key=sharpness)
+    return round(float(best), 2), True
 
 
-    # Convert to grayscale if necessary
-    if len(image.shape) == 3:
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+def deskew_sheet(image_in_grayscale, binarized_image, original_image, deskew='auto', max_deskew_angle=3.0, deskew_angle=None, centre=None,
+                 deskew_start_angle=0.0):
+    '''
+    Rotates the sheet so that its ruled lines are horizontal.
+
+    Parameters
+    --------------
+    image_in_grayscale : numpy.ndarray
+        The sheet in grayscale, to find the rotation on (it is not rotated itself).
+    binarized_image, original_image : numpy.ndarray
+        The binarized and the original sheet, which are rotated.
+    deskew : str
+        'auto': find the rotation of each sheet (find_deskew_angle), starting from deskew_start_angle.
+        'fixed': rotate every sheet by deskew_start_angle. 'off': leave the sheet as it is.
+    max_deskew_angle : float
+        Largest difference (degrees) from deskew_start_angle that 'auto' looks for.
+    deskew_start_angle : float
+        Rotation (degrees, counter-clockwise) to start from: the typical rotation of a batch of similar sheets, set by hand.
+    deskew_angle : float, optional
+        A rotation (degrees, counter-clockwise) to use instead of finding one, e.g. set by hand for one sheet.
+    centre : (float, float), optional
+        Point to rotate around (the centre of the table, so that it stays where it was found). Default: the centre of the sheet.
+
+    Returns
+    --------------
+    binarized_image, original_image : numpy.ndarray
+        The rotated sheet (the same arrays if it is not rotated).
+    angle : float
+        The rotation applied, in degrees counter-clockwise.
+    status : str
+        'auto', 'fixed', 'manual', 'off', or 'unreliable' (no clear angle found: rotated by deskew_start_angle).
+    '''
+    if deskew_angle is not None:
+        angle, status = float(deskew_angle), 'manual'
+    elif str(deskew).strip().lower() == 'off':
+        return binarized_image, original_image, 0.0, 'off'
+    elif str(deskew).strip().lower() == 'fixed':
+        angle, status = float(deskew_start_angle), 'fixed'
     else:
-        gray = image
+        angle, reliable = find_deskew_angle(image_in_grayscale, max_deskew_angle, deskew_start_angle)
+        status = 'auto' if reliable else 'unreliable'
+    if abs(angle) < 0.01:
+        return binarized_image, original_image, 0.0, status
 
-    # Use binary thresholding
-    _, img_bin = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-
-    # Define a kernel for morphological operations
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, kernel_size)
-
-    # Detect lines using morphological operations
-    eroded_image = cv2.erode(img_bin, kernel, iterations=iterations)
-    lines = cv2.dilate(eroded_image, kernel, iterations=iterations)
-
-    # Find contours of the lines
-    contours, _ = cv2.findContours(lines, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
-    return contours
-
-
-
-def calculate_average_angle(contours, orientation='horizontal'):
-    '''
-    Calculates the average angle of contours relative to the specified orientation (horizontal or vertical).
-
-    This function computes the angles of a set of contours based on their bounding rectangles. Depending on the specified orientation, it calculates the angle between the width and height of each contour's bounding box. The function then returns the average angle of all contours, which can provide insight into the overall alignment or skewness of the detected shapes.
-
-    Parameters
-    --------------
-    contours : list
-        A list of contours, where each contour is an array of points representing a detected shape in the image.
-    
-    orientation : str, optional
-        The reference orientation for calculating angles. Accepts 'horizontal' or 'vertical'.
-        - 'horizontal': The angle is calculated relative to the horizontal axis (based on width and height).
-        - 'vertical': The angle is calculated relative to the vertical axis (based on height and width).
-        The default value is 'horizontal'.
-
-    Returns
-    --------------
-    average_angle : float
-        The average angle of the contours relative to the specified orientation, measured in degrees.
-        If no valid angles are found, the function returns 0.
-    '''
-
-    angles = []
-    for contour in contours:
-        x, y, w, h = cv2.boundingRect(contour)
-        if orientation == 'horizontal' and w > 0:  # Avoid division by zero
-            angle = np.degrees(np.arctan2(h, w))
-        elif orientation == 'vertical' and h > 0:  # Avoid division by zero
-            angle = np.degrees(np.arctan2(w, h))
-        else:
-            continue
-        angles.append(angle)
-
-    if angles:
-        average_angle = np.mean(angles)
-    else:
-        average_angle = 0
-
-    return average_angle
-
-
-def deskew(image):
-    '''
-    Rotates the entire image (page) while keeping text naturally aligned.
-
-    This function detects the skew angle of horizontal lines and rotates the page accordingly.
-    The text remains visually undistorted because it rotates with the page, maintaining correct orientation.
-
-    Parameters
-    --------------
-    image : 
-        The input image that needs to be deskewed.
-
-    Returns
-    --------------
-    deskewed_image : 
-        The deskewed image after rotation (the image itself if it is not skewed).
-
-    skew_angle : float
-        The detected skew angle in degrees (0 if the image is not skewed), to rotate other images of the same table in the same way.
-    '''
-
-    # Detect horizontal lines and calculate the average skew angle
-    hor_contours = detect_lines(image, (np.array(image).shape[1] // 20, 1), iterations=1)
-    hor_angle = calculate_average_angle(hor_contours, orientation='horizontal')
-
-    # If the detected angle is too small, no need to rotate
-    if abs(hor_angle) < 0.1:
-        print("[DEBUG] No significant skew detected. Returning original image ...")
-        return image, 0.0
-
-    # Get image dimensions
-    (h, w) = image.shape[:2]
-    center = (w // 2, h // 2)  # Compute the center of rotation
-
-    # Compute rotation matrix
-    M = cv2.getRotationMatrix2D(center, -hor_angle, 1.0)  # Rotate page to align it
-
-    # Rotate the image using affine transformation
-    deskewed_image = cv2.warpAffine(image, M, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-
-    print(f"[DEBUG] Detected skew angle: {hor_angle:.2f} degrees (Page Rotated) ...")
-
-    return deskewed_image, hor_angle
-
+    h, w = original_image.shape[:2]
+    M = cv2.getRotationMatrix2D(centre or (w / 2, h / 2), angle, 1.0)
+    original_image = cv2.warpAffine(original_image, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    # White (paper) at the corners that come in
+    binarized_image = cv2.warpAffine(binarized_image, M, (w, h), flags=BINARIZED_INTERPOLATION, borderMode=cv2.BORDER_CONSTANT, borderValue=255)
+    print(f"[DEBUG] Sheet rotated by {angle:+.2f} degrees ({status} deskew) ...")
+    return binarized_image, original_image, angle, status
 
 
 def filter_contours(contours, min_width_threshold, min_height_threshold, max_width_threshold, max_height_threshold):
@@ -348,7 +320,8 @@ def remove_vertical_lines(image):
     return final_output
 
 def table_and_cell_detection(image_in_grayscale, binarized_image, original_image, station, month_filename, transient_transcription_output_dir, clip_up, clip_down, clip_left, clip_right, max_table_width, max_table_height, min_cell_width_threshold, min_cell_height_threshold, max_cell_width_threshold, max_cell_height_threshold, space_height_threshold, space_width_threshold, max_cell_height_per_box, no_of_rows, no_of_columns,
-                             line_kernel_divisor_vertical=50, line_kernel_divisor_horizontal=60, line_dilation_iterations_vertical=5, line_dilation_iterations_horizontal=5):
+                             line_kernel_divisor_vertical=50, line_kernel_divisor_horizontal=60, line_dilation_iterations_vertical=5, line_dilation_iterations_horizontal=5,
+                             deskew='auto', max_deskew_angle=3.0, deskew_angle=None, ink_smoothing=3, deskew_start_angle=0.0, stages=None):
     '''
     Detects and extracts tables and cells from a grayscale image using a combination of OpenCV-based image processing techniques.
     
@@ -371,7 +344,7 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
     transient_transcription_output_dir : str
         Directory to save intermediate results.
     clip_up, clip_down, clip_left, clip_right : int
-        Number of pixels to clip from each side of the detected table: (i) from the top of the detected table for removing headers, (ii) from the bottom of the detected table for excluding unnecessary bottom parts of the table, (iii) from the left side of the detected table typically for removing row labels (pentad no and date since these are repetitive), and (iv) from the right side of the detected table, usually for excluding excess margins and the extra date column.
+        The crop_top, crop_bottom, crop_left and crop_right table settings (older settings files call them clip_up, ...). Number of pixels to clip from each side of the detected table: (i) from the top of the detected table for removing headers, (ii) from the bottom of the detected table for excluding unnecessary bottom parts of the table, (iii) from the left side of the detected table typically for removing row labels (pentad no and date since these are repetitive), and (iv) from the right side of the detected table, usually for excluding excess margins and the extra date column.
     max_table_width, max_table_height : int
         Maximum allowable dimensions for the detected table. If exceeded, manual clipping is applied.
     min_cell_width_threshold, min_cell_height_threshold : int
@@ -391,6 +364,22 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
 
     line_dilation_iterations_vertical, line_dilation_iterations_horizontal : int
         How much the detected lines are extended, which bridges the gaps in broken or dotted lines.
+
+    deskew, deskew_start_angle, max_deskew_angle, deskew_angle :
+        Rotation of the sheet before the table is cut out, see deskew_sheet: 'auto' (find the rotation of each sheet, at most
+        max_deskew_angle degrees from deskew_start_angle), 'fixed' (deskew_start_angle) or 'off'; deskew_angle sets the rotation
+        of one sheet by hand instead.
+
+    ink_smoothing : int
+        Size in pixels (odd) of a Gaussian blur of the binarized sheet, after the deskewing and before the table is cut out. It
+        softens the edges of the ink, so that the strokes of a number join into one blob. 0 or 1: no smoothing.
+
+    stages : dict, optional
+        If given, the intermediate results are stored in it (for the detection viewer, src/heuristic_viewer.py):
+        'deskew_angle' and 'deskew' (the rotation applied and how it was found), the rotated sheet as 'sheet_original' and
+        'sheet_binarized', 'table_detection' ('auto', 'too_large' or 'not_found'), 'largest_contour_box' and 'table_region' as
+        (x, y, w, h) on the rotated sheet, the images 'lines', 'without_lines', 'text_only' and 'blobs' (white on black, in the coordinates of the table),
+        and 'all_boxes' and 'kept_boxes' as (x, y, w, h) before and after the size filter.
 
     Returns
     --------------
@@ -458,6 +447,31 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
     #     full_detected_table_with_labels = cv2.adaptiveThreshold(table, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY, 91,6) # Thresholding to reduce the image to black or white pixels
     #     # cv2.imwrite('table_original_image.jpg', table_original_image)
 
+    ## DESKEW: rotate the sheet so that its ruled lines are horizontal, around the centre of the table outline, before the table is
+    ## cut out of it (so that the crop of a tilted table is not cut off at its corners). The outline itself is found on the sheet as
+    ## it is: rotating the sheet first changes the dark background around it, which can then merge with the outline.
+    if largest_contour is not None:
+        bx, by, bw, bh = cv2.boundingRect(largest_contour)
+        table_centre = (bx + bw / 2, by + bh / 2)
+    else:
+        table_centre = None
+    binarized_image, original_image, applied_angle, deskew_status = deskew_sheet(
+        image_in_grayscale, binarized_image, original_image, deskew, max_deskew_angle, deskew_angle, table_centre, deskew_start_angle)
+    if largest_contour is not None and applied_angle != 0:
+        # The outline turns with the sheet: its bounding box is then the box of the straightened table (the box of the tilted outline
+        # would be larger than the table, and the clip values would be measured from the wrong corners)
+        M = cv2.getRotationMatrix2D(table_centre, applied_angle, 1.0)
+        largest_contour = np.round(cv2.transform(largest_contour.astype(np.float32), M)).astype(np.int32)
+
+    ## INK SMOOTHING: soft edges of the ink, so that the strokes of a number join into one blob below. (Before, this happened by
+    ## accident, as a side effect of rotating the binarized table, and only when it was rotated.)
+    ink_smoothing = int(ink_smoothing)
+    if ink_smoothing > 1:
+        ink_smoothing += 1 - ink_smoothing % 2  # odd
+        binarized_image = cv2.GaussianBlur(binarized_image, (ink_smoothing, ink_smoothing), 0)
+    if stages is not None:
+        stages.update(deskew_angle=applied_angle, deskew=deskew_status, sheet_original=original_image, sheet_binarized=binarized_image.copy())
+
     # Draw bounding box for the largest contour (if found), which here represents the table on the record sheets
     if largest_contour is not None:
         x, y, w, h = cv2.boundingRect(largest_contour)
@@ -470,14 +484,10 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
             # These are therefore the AUTO-DETECTED TABLES using openCV 
             table = binarized_image[y + clip_up:y + h - clip_down , x + clip_left:x + w - clip_right] # clip out the table (here, the largest contour) from the original image. ** - 420 here to clip out the header rows from the table image and -270 is for the below the table
             
-            table, skew_angle = deskew(table) # Deskew the image, # Optional, uncomment if you'd like to use this: Incase some of your images are skewed.
-            
+            if stages is not None:
+                stages.update(table_detection='auto', largest_contour_box=(x, y, w, h), table_region=(x + clip_left, y + clip_up, w - clip_left - clip_right, h - clip_up - clip_down))
+            # (the sheet is already deskewed, see DESKEW above)
             table_original_image = original_image[y + clip_up:y + h - clip_down , x + clip_left:x + w - clip_right] # clip out the table (here, the largest contour) from the original image. ** - 420 here to clip out the header rows from the table image and -270 is for the below the table
-            # Apply same rotation to original image
-            (h, w) = table_original_image.shape[:2]
-            center = (w // 2, h // 2)
-            M = cv2.getRotationMatrix2D(center, -skew_angle, 1.0)
-            table_original_image = cv2.warpAffine(table_original_image, M, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
             # cv2.imwrite('table_original_image.jpg', table_original_image)
 
         else: # This indicates that the actual table was not detected from the image rather the whole sheet as a the table (for example, due to thick page boarders detected as a table)
@@ -489,6 +499,8 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
 
             table = binarized_image[y + clip_y + 630:y + h - clip_y - 300, x + clip_x + 350:x + w - clip_x - 180]  # Here we manually clip the sheets to ensure clipping of the HEADERS and ROW LABELS (Date & Pentad no. in our case) from the table (table detected manually). Adjust this to your case study.
             table_original_image = original_image[y + clip_y + 630:y + h - clip_y - 300, x + clip_x + 350:x + w - clip_x - 180]
+            if stages is not None:
+                stages.update(table_detection='too_large', largest_contour_box=(x, y, w, h), table_region=(x + clip_x + 350, y + clip_y + 630, w - 2 * clip_x - 530, h - 2 * clip_y - 930))
                     
     else:
         # If no largest contour is detected. This indicates that the NO table was not detected from the image. Therefore we use the  entire image and make use of the knowledge of the average table dimensions (in pixels) in relation to the images that were determined from our sample sheets in the dataset to determine location of the table.
@@ -505,6 +517,8 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
         # table = preprocessed_image[clip_y + clip_up:h - clip_y - clip_down, clip_x + clip_left:w - clip_x - clip_right] # Incase the main table is not detected as the largest contour, we just use the original image/ whole record sheet as the image with the table and clip it to manually set dimensions. These could have to be user input
         # table_original_image = original_image[clip_y + clip_up:h - clip_y - clip_down, clip_x + clip_left:w - clip_x - clip_right]
         full_detected_table_with_labels = table 
+        if stages is not None:
+            stages.update(table_detection='not_found', largest_contour_box=None, table_region=(x + clip_x + 350, y + clip_y + 630, w - 2 * clip_x - 530, h - 2 * clip_y - 930))
         # cv2.imwrite('table_original_image.jpg', table_original_image)
 
     ## Detecting the vertical and horizontal (both dotted and bold) in the table using ML algorithms
@@ -551,6 +565,9 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
 
     # Remove the lines from the image (table)
     image_without_lines = cv2.subtract(img_bin, combined_image_dilated)
+    if stages is not None:
+        stages['lines'] = combined_image_dilated
+        stages['without_lines'] = image_without_lines
     
     # Remove smaller 'still-visible' lines through noise removal
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
@@ -616,6 +633,7 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
     # Pre-convert text_components to numpy arrays for faster operations
     if text_components:
         text_array = np.array(text_components)  # Shape: (N, 4) for N text components
+        dot_labels_to_keep = []
 
         for i in range(1, num_labels):
             x, y, w, h, area = stats[i, cv2.CC_STAT_LEFT], stats[i, cv2.CC_STAT_TOP], stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT], stats[i, cv2.CC_STAT_AREA]
@@ -636,8 +654,12 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
             keep_dot = np.any(in_x_range & in_y_range)
 
             if keep_dot:
-                filtered_image[labels == i] = 255
+                dot_labels_to_keep.append(i)
                 horizontal_lines.append((dot_center_y, x, x + w))
+
+        # All the kept dots at once (one pass over the image, rather than one per dot)
+        if dot_labels_to_keep:
+            filtered_image[np.isin(labels, dot_labels_to_keep)] = 255
 
     # # Only for visualization purposes. Uncomment the lines below to visualize the filtered table image showing text/digits without the noise such as dots.
     # plt.imshow(filtered_image, cmap="gray")
@@ -763,6 +785,9 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
     # RECHECK: Remove the table vertical and horizontal lines from the table. This is also an additional step to avoid wrongly merged blobs/cells
     # # Only for visualization purposes. Uncomment the lines below to visualize the table image showing blobs (text/digit locations), after deleting the original horizontal and vertical lines in the table to avoid over-merging of blobs incorrectly across columns and rows
     image_with_word_blobs = cv2.subtract(image_with_word_blobs, combined_image_dilated)
+    if stages is not None:
+        stages['text_only'] = filtered_image
+        stages['blobs'] = image_with_word_blobs.copy()
     # plt.imshow(image_with_word_blobs, cmap="gray")
     # plt.title("image_removing_previous_lines_areas_to_Avoid_merging_of_blobs_horizontally")
     # plt.show()
@@ -783,6 +808,9 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
 
     # Filter out smaller or larger bounding boxes from all the detected text contours. This is helpful to avoid overly large cells or small cells with no text. Remember to adjust these values for (min_cell_width_threshold, min_cell_height_threshold, max_cell_width_threshold, max_cell_height_threshold) based on the table structure in your specific case in the configutation.ini file.
     filtered_contours = filter_contours(contours, min_cell_width_threshold, min_cell_height_threshold, max_cell_width_threshold, max_cell_height_threshold)
+    if stages is not None:
+        stages['all_boxes'] = [cv2.boundingRect(c) for c in contours]
+        stages['kept_boxes'] = [cv2.boundingRect(c) for c in filtered_contours]
 
     # Iterate over each contour in the new_contours list and draw bounding boxes
     for contour in filtered_contours:

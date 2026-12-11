@@ -40,7 +40,7 @@ match, empty rate, seconds per cell, and the worst errors per system.
 Use `--limit N` for a quick check and `--no-tesseract` to skip the baseline.
 
 ## Caveats
-- `cobecore-V9_405` (the model `configuration.ini` / `transcription.py` use) returns empty
+- `cobecore-V9_405` (the model the run settings / `transcription.py` use) returns empty
   or wrong output on most of these 128-px-high crops, while `cobecore-V6` reads most of them.
   Check which model the crops were meant for before reading the baseline as Tesseract's best.
 - GLM-OCR zero-shot returns `.` where labels use `,`; fine-tuning is expected to fix this.

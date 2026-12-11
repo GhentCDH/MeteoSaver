@@ -10,7 +10,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MAIN_SCRIPT = REPO_ROOT / "src" / "main.py"
-DEFAULT_CONFIG = REPO_ROOT / "configuration.ini"
+from meteosaver_app.config_file import DEFAULT_RUN_SETTINGS as DEFAULT_CONFIG  # noqa: E402
 DEFAULT_GLM_MODEL = "GhentCDH/GLM-OCR-MeteoSaver"  # the fine-tuned GLM-OCR model on Hugging Face (glm_model in the configuration file)
 HF_MODEL_ID = re.compile(r"[\w.-]+/[\w.-]+")  # owner/name
 

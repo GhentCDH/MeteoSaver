@@ -63,7 +63,7 @@ def main() -> None:
     ap.add_argument("--out")
     args = ap.parse_args()
     cfg = configparser.ConfigParser()
-    cfg.read(cs.REPO / "configuration.ini")
+    cfg.read([cs.REPO / "configurations/table_settings/table_settings_default.ini", cs.REPO / "configurations/run_settings/run_settings_default.ini"])
     os.environ["TESSDATA_PREFIX"] = str(cs.REPO / "OCR_HTR_models")
     t = cfg["TableAndCellDetection"]
     header_rows = int(t["no_of_rows_including_headers"]) - int(t["no_of_rows"])

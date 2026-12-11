@@ -2,10 +2,10 @@ import configparser,tempfile,sys,collections
 import numpy as np, cv2
 import compare_sheet as cs
 import image_preprocessing_module as prep, table_and_cell_detection_model as det, transcription as tr
-cfg=configparser.ConfigParser(); cfg.read(cs.REPO/"configuration.ini"); t=cfg["TableAndCellDetection"]
+cfg=configparser.ConfigParser(); cfg.read([cs.REPO / "configurations/table_settings/table_settings_default.ini", cs.REPO / "configurations/run_settings/run_settings_default.ini"]); t=cfg["TableAndCellDetection"]
 def contours(station,f):
     g,b,o=prep.image_preprocessing(str(cs.REPO/cfg["Directories"]["full_datadir"]/station/f))
-    return det.table_and_cell_detection(g,b,o,station,f,tempfile.mkdtemp(),clip_up=int(t["clip_up"]),clip_down=int(t["clip_down"]),clip_left=int(t["clip_left"]),clip_right=int(t["clip_right"]),
+    return det.table_and_cell_detection(g,b,o,station,f,tempfile.mkdtemp(),clip_up=int(t.get("crop_top", t.get("clip_up"))),clip_down=int(t.get("crop_bottom", t.get("clip_down"))),clip_left=int(t.get("crop_left", t.get("clip_left"))),clip_right=int(t.get("crop_right", t.get("clip_right"))),
       max_table_width=int(t["max_table_width"]),max_table_height=int(t["max_table_height"]),min_cell_width_threshold=int(t["min_cell_width_threshold"]),max_cell_width_threshold=int(t["max_cell_width_threshold"]),
       min_cell_height_threshold=int(t["min_cell_height_threshold"]),max_cell_height_threshold=int(t["max_cell_height_threshold"]),space_height_threshold=int(t["space_height_threshold"]),space_width_threshold=int(t["space_width_threshold"]),
       max_cell_height_per_box=int(t["max_cell_height_per_box"]),no_of_rows=int(t["no_of_rows"]),no_of_columns=int(t["no_of_columns"]))[0]

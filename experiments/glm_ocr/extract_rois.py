@@ -44,8 +44,8 @@ def main() -> None:
     ap.add_argument("--row-grouping", choices=["kmeans", "columnwise"], default="kmeans", help="columnwise writes to rois_columnwise/ (see row_grouping.py)")
     args = ap.parse_args()
     cfg = configparser.ConfigParser()
-    cfg.read(cs.REPO / "configuration.ini")
-    # configuration.ini's full_datadir may point at a single station (the TUI rewrites it); run_pipeline appends <station>/<file>
+    cfg.read([cs.REPO / "configurations/table_settings/table_settings_default.ini", cs.REPO / "configurations/run_settings/run_settings_default.ini"])
+    # the run settings' full_datadir may point at a single station (the TUI rewrites it); run_pipeline appends <station>/<file>
     cfg["Directories"]["full_datadir"] = str(cs.REPO / "data/00_post1960_DRC_hydroclimate_datasheet_images")
     os.environ["TESSDATA_PREFIX"] = str(cs.REPO / "OCR_HTR_models")
 

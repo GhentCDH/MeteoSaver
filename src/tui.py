@@ -1,13 +1,16 @@
 #!/usr/bin/env python
 """
-MeteoSaver dashboard: set the main options of the configuration file and run the modules from the terminal.
+MeteoSaver dashboard: set the main run settings and run the modules from the terminal.
+
+The run settings are in configurations/run_settings/ (the default, run_settings_default.ini, is never changed: changed settings
+are saved under a name); the table settings they use are chosen here and tuned in the detection viewer (src/heuristic_viewer.py).
 
 Usage (in the main project directory):
     uv run meteosaver
-    uv run meteosaver --config another_configuration.ini
+    uv run meteosaver --config configurations/run_settings/<name>.ini
 or, without installing the project:
     uv run python src/tui.py
-    uv run python src/tui.py --config another_configuration.ini
+    uv run python src/tui.py --config configurations/run_settings/<name>.ini
 """
 import argparse
 from pathlib import Path
@@ -17,7 +20,7 @@ from meteosaver_app.pipeline_runner import DEFAULT_CONFIG
 
 def main():
     parser = argparse.ArgumentParser(description="MeteoSaver dashboard")
-    parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG, help="Configuration file to show, edit and run with")
+    parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG, help="Run settings to start with (default: configurations/run_settings/run_settings_default.ini)")
     args = parser.parse_args()
     MeteoSaverApp(args.config.resolve()).run()
 

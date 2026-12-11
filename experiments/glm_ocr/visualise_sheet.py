@@ -1,7 +1,7 @@
 """Static HTML viewer: one sheet, column by column, ROI crop next to the raw OCR text and the corrected value.
 
 For every sheet that has a manual transcription this runs the production path of src/main.py once
-(detection, transcription() with ocr_model 'GLM-OCR' as set in configuration.ini, qa_qc()) into
+(detection, transcription() with ocr_model 'GLM-OCR' as set in the run settings, qa_qc()) into
 view/_work/<file>/, then joins per cell
   crop | GLM raw text (decimal comma kept) | after QA/QC (same run) | earlier Tesseract pipeline (results/02) | manual (results/06)
 and writes view/<file>/index.html (+ img/) and view/index.html. Existing results/ are never written.
@@ -26,7 +26,7 @@ REPO, HERE = cs.REPO, cs.HERE
 VIEW = HERE / "view"
 FIRST_ROW, LAST_ROW, FIRST_COL, LAST_COL = 4, 46, 3, 26
 MODEL = HERE / "runs/full/merged"
-DATA_ROOT = REPO / "data/00_post1960_DRC_hydroclimate_datasheet_images"  # not configuration.ini: full_datadir may point at one station
+DATA_ROOT = REPO / "data/00_post1960_DRC_hydroclimate_datasheet_images"  # not the run settings: full_datadir may point at one station
 
 
 def grid(path: Path, sheet: str | None = None) -> dict[tuple[int, int], object]:
@@ -79,7 +79,7 @@ def run_native(station: str, f: str, cfg, work: Path):
     gray, binar, orig = prep.image_preprocessing(str(DATA_ROOT / station / f))
     detected = det.table_and_cell_detection(
         gray, binar, orig, station, f, str(transient),
-        clip_up=int(t["clip_up"]), clip_down=int(t["clip_down"]), clip_left=int(t["clip_left"]), clip_right=int(t["clip_right"]),
+        clip_up=int(t.get("crop_top", t.get("clip_up"))), clip_down=int(t.get("crop_bottom", t.get("clip_down"))), clip_left=int(t.get("crop_left", t.get("clip_left"))), clip_right=int(t.get("crop_right", t.get("clip_right"))),
         max_table_width=int(t["max_table_width"]), max_table_height=int(t["max_table_height"]),
         min_cell_width_threshold=int(t["min_cell_width_threshold"]), max_cell_width_threshold=int(t["max_cell_width_threshold"]),
         min_cell_height_threshold=int(t["min_cell_height_threshold"]), max_cell_height_threshold=int(t["max_cell_height_threshold"]),
@@ -175,7 +175,7 @@ def main() -> None:
     args = ap.parse_args()
 
     cfg = configparser.ConfigParser()
-    cfg.read(REPO / "configuration.ini")
+    cfg.read([REPO / "configurations/table_settings/table_settings_default.ini", REPO / "configurations/run_settings/run_settings_default.ini"])
     os.environ["TESSDATA_PREFIX"] = str(REPO / "OCR_HTR_models")
     VIEW.mkdir(exist_ok=True)
     sheets = sorted((p.parent.name, p.name.split("_manually")[0]) for p in

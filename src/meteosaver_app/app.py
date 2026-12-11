@@ -1,5 +1,8 @@
-""" MeteoSaver dashboard: edits the main settings of the configuration file and runs the enabled modules
-in one subprocess, streaming its log. """
+""" MeteoSaver dashboard: edits the main run settings and runs the enabled modules in one subprocess, streaming its log.
+
+The settings are in configurations/ (see config_file.py): the run settings are edited here; the table settings (table and cell
+detection, row grouping) are chosen here but tuned in the detection viewer (src/heuristic_viewer.py). The two default files are
+never changed: changed run settings are saved under a name, as configurations/run_settings/<name>.ini. """
 
 import os
 import subprocess
@@ -15,7 +18,19 @@ from textual.widgets import Button, Checkbox, Footer, Input, Label, RichLog, Sel
 
 from image_discovery import find_sheets
 from meteosaver_app.clipboard import ClipboardInput
-from meteosaver_app.config_file import output_directories, read_config, results_directory, write_values
+from meteosaver_app.config_file import (
+    DEFAULT_TABLE_SETTINGS_NAME,
+    RUN_SETTINGS_DIR,
+    TABLE_SETTINGS_DIR,
+    is_default,
+    output_directories,
+    read_config,
+    results_directory,
+    save_as,
+    settings_names,
+    settings_path,
+    write_values,
+)
 from meteosaver_app.pipeline_runner import (
     ERROR_CONTINUATION,
     DEFAULT_GLM_MODEL,
@@ -40,19 +55,15 @@ from meteosaver_app.theme import (
 )
 
 OCR_MODELS = ["GLM-OCR", "Tesseract-OCR", "EasyOCR"]
-ROW_GROUPINGS = ["columnwise", "kmeans"]
 
-# The basic settings of the table and cell detection ([TableAndCellDetection] of the configuration file), in pairs side by side:
-# (label, key) per field. The other settings of the detection (e.g. the removal of the ruled lines) are only in the configuration file.
-DETECTION_FIELD_PAIRS = [
-    (("Clip top", "clip_up"), ("Clip bottom", "clip_down")),
-    (("Clip left", "clip_left"), ("Clip right", "clip_right")),
-    (("Max table width", "max_table_width"), ("Max table height", "max_table_height")),
-    (("Min cell width", "min_cell_width_threshold"), ("Min cell height", "min_cell_height_threshold")),
-    (("Max cell width", "max_cell_width_threshold"), ("Max cell height", "max_cell_height_threshold")),
-    (("Binarization block (odd)", "binarization_block_size"), ("Binarization offset", "binarization_offset")),
+# The run settings shown in the dashboard as text fields: (widget id, section, key, fallback)
+TEXT_SETTINGS = [
+    ("glm-model-input", "Transcription", "glm_model", DEFAULT_GLM_MODEL),
+    ("glm-batch-input", "Transcription", "glm_batch_size", "64"),
+    ("max-temperature-input", "QAQC", "max_temperature_threshold", ""),
+    ("min-temperature-input", "QAQC", "min_temperature_threshold", ""),
+    ("uncertainty-margin-input", "QAQC", "uncertainty_margin", ""),
 ]
-DETECTION_DEFAULTS = {"binarization_block_size": "51", "binarization_offset": "6"}  # for configuration files without these keys
 
 
 @dataclass
@@ -117,13 +128,9 @@ class MeteoSaverApp(App):
         margin-bottom: 1;
     }}
 
-    .field-pair {{
-        height: auto;
-    }}
-
-    .field {{
-        width: 1fr;
-        height: auto;
+    .hint {{
+        color: {BORDER};
+        margin-bottom: 1;
     }}
 
     .stage-row {{
@@ -309,7 +316,6 @@ class MeteoSaverApp(App):
 
     def compose(self) -> ComposeResult:
         ocr_model = self._setting("Transcription", "ocr_model", OCR_MODELS[0])
-        row_grouping = self._setting("Transcription", "row_grouping", "kmeans")
 
         with Horizontal(id="body"):
             with Vertical(id="left-column"):
@@ -317,6 +323,16 @@ class MeteoSaverApp(App):
                 banner.id = "banner"
                 yield banner
                 with VerticalScroll(id="controls-scroll"):
+                    with Vertical(classes="panel", id="settings-panel"):
+                        yield Label("SETTINGS", classes="panel-title")
+                        yield Label("RUN SETTINGS (configurations/run_settings/)")
+                        yield Select(self._run_settings_options(), value=str(self.config_path), allow_blank=False, id="run-settings-select")
+                        yield Label("TABLE SETTINGS (configurations/table_settings/)")
+                        yield Select(self._table_settings_options(), value=self._table_settings_name(), allow_blank=False, id="table-settings-select")
+                        yield Label("tuned in the detection viewer: uv run python src/heuristic_viewer.py", classes="hint")
+                        yield Label("SAVE RUN SETTINGS AS (name)")
+                        yield ClipboardInput(placeholder="required to change the default run settings", id="save-as-input")
+
                     with Vertical(classes="panel", id="paths-panel"):
                         yield Label("PATHS", classes="panel-title")
                         yield Label("IMAGES (input dir, searched with all folders in it)")
@@ -336,23 +352,10 @@ class MeteoSaverApp(App):
                         yield Label("", id="progress")
 
                     with Vertical(classes="panel"):
-                        yield Label("TABLE DETECTION (pixels)", classes="panel-title")
-                        for pair in DETECTION_FIELD_PAIRS:
-                            with Horizontal(classes="field-pair"):
-                                for label, key in pair:
-                                    with Vertical(classes="field"):
-                                        yield Label(label)
-                                        yield ClipboardInput(value=self._setting("TableAndCellDetection", key, DETECTION_DEFAULTS.get(key, "")),
-                                                             id=f"detection-{key}-input")
-
-                    with Vertical(classes="panel"):
                         yield Label("OCR", classes="panel-title")
                         yield Label("OCR/HTR model")
                         yield Select([(model, model) for model in dict.fromkeys(OCR_MODELS + [ocr_model])],
                                      value=ocr_model, allow_blank=False, id="ocr-model-select")
-                        yield Label("Row grouping")
-                        yield Select([(grouping, grouping) for grouping in dict.fromkeys(ROW_GROUPINGS + [row_grouping])],
-                                     value=row_grouping, allow_blank=False, id="row-grouping-select")
                         yield Label("GLM-OCR model (Hugging Face ID)")
                         yield ClipboardInput(value=self._setting("Transcription", "glm_model", DEFAULT_GLM_MODEL), id="glm-model-input")
                         yield Label("GLM-OCR batch size")
@@ -375,6 +378,38 @@ class MeteoSaverApp(App):
                     yield Button("ABORT", id="abort-btn", disabled=True)
         yield Footer()
 
+    def _run_settings_options(self) -> list[tuple[str, str]]:
+        options = [(f"{name}.ini", str(RUN_SETTINGS_DIR / f"{name}.ini")) for name in settings_names(RUN_SETTINGS_DIR)]
+        if str(self.config_path) not in [value for _, value in options]:
+            options.append((str(self.config_path), str(self.config_path)))  # a file given with --config, outside configurations/
+        return options
+
+    def _table_settings_name(self) -> str:
+        return self._setting("General", "table_settings", DEFAULT_TABLE_SETTINGS_NAME).split("#")[0].strip() or DEFAULT_TABLE_SETTINGS_NAME
+
+    def _table_settings_options(self) -> list[tuple[str, str]]:
+        names = settings_names(TABLE_SETTINGS_DIR)
+        current = self._table_settings_name()
+        return [(f"{name}.ini", name) for name in names] + ([] if current in names else [(current, current)])
+
+    def _load_run_settings(self, path: Path) -> None:
+        """ Shows the settings of another run settings file. """
+        self.config_path = path
+        self.config = read_config(path)
+        self.query_one("#images-input", Input).value = self._setting("Directories", "full_datadir")
+        self.query_one("#results-input", Input).value = results_directory(self.config)
+        ocr_model = self._setting("Transcription", "ocr_model", OCR_MODELS[0])
+        ocr_select = self.query_one("#ocr-model-select", Select)
+        ocr_select.set_options([(model, model) for model in dict.fromkeys(OCR_MODELS + [ocr_model])])
+        ocr_select.value = ocr_model
+        for widget_id, section, key, fallback in TEXT_SETTINGS:
+            self.query_one(f"#{widget_id}", Input).value = self._setting(section, key, fallback)
+        table_select = self.query_one("#table-settings-select", Select)
+        table_select.set_options(self._table_settings_options())
+        table_select.value = self._table_settings_name()
+        self._update_glm_inputs()
+        self._log(f"Run settings: {path}", "dim")
+
     def on_mount(self) -> None:
         self._update_glm_inputs()
         self.push_screen(BootSplashScreen(), self._after_splash)
@@ -388,7 +423,8 @@ class MeteoSaverApp(App):
 
     def _after_splash(self, _result: object = None) -> None:
         self._log("=== SYSTEM CHECK ===", "header")
-        self._log(f"Configuration file: {self.config_path}", "dim")
+        self._log(f"Run settings: {self.config_path}", "dim")
+        self._log(f"Table settings: {self._table_settings_name()}.ini (tune them with: uv run python src/heuristic_viewer.py)", "dim")
         self._check_images(self._path(self._value("images-input")))
 
         ocr_model = self.query_one("#ocr-model-select", Select).value
@@ -400,7 +436,7 @@ class MeteoSaverApp(App):
             self._log_check("Tesseract", tesseract_available())
         self._log("")
         self._log("Ready. Check the settings, toggle stages, press RUN PIPELINE.")
-        self._log("The settings are saved to the configuration file when a run starts.", "dim")
+        self._log("Changed settings are saved when a run starts: the default run settings only under a new name (SAVE RUN SETTINGS AS).", "dim")
 
     def _check_images(self, images: Path) -> bool:
         """ Logs what the search for images finds, the same search main.py does. False if there is nothing to run on. """
@@ -432,6 +468,8 @@ class MeteoSaverApp(App):
     def on_select_changed(self, event: Select.Changed) -> None:
         if event.select.id == "ocr-model-select":
             self._update_glm_inputs()
+        elif event.select.id == "run-settings-select" and event.value != str(self.config_path):
+            self._load_run_settings(Path(event.value))
 
     def _update_glm_inputs(self) -> None:
         # The GLM-OCR settings only apply while GLM-OCR is the selected model
@@ -462,7 +500,7 @@ class MeteoSaverApp(App):
         settings = {
             ("Directories", "full_datadir"): images,
             ("Transcription", "ocr_model"): ocr_model,
-            ("Transcription", "row_grouping"): self.query_one("#row-grouping-select", Select).value,
+            ("General", "table_settings"): self.query_one("#table-settings-select", Select).value,
         }
         if os.path.normpath(results) != results_directory(self.config):
             settings.update(output_directories(self.config, results))
@@ -482,11 +520,6 @@ class MeteoSaverApp(App):
             self._log("[ FAIL ] Tesseract-OCR is selected, but the tesseract program was not found.", "fail")
             return None
 
-        detection = self._collect_detection_settings()
-        if detection is None:
-            return None
-        settings.update(detection)
-
         for name, widget_id, key in (
             ("Maximum temperature", "max-temperature-input", "max_temperature_threshold"),
             ("Minimum temperature", "min-temperature-input", "min_temperature_threshold"),
@@ -504,42 +537,47 @@ class MeteoSaverApp(App):
             return None
         return settings
 
-    def _collect_detection_settings(self) -> dict[tuple[str, str], str] | None:
-        """ The settings of the TABLE DETECTION panel. Logs what is wrong and returns None if they cannot be used. """
-        values = {}
-        for pair in DETECTION_FIELD_PAIRS:
-            for label, key in pair:
-                text = self._value(f"detection-{key}-input")
-                try:
-                    value = int(text)
-                except ValueError:
-                    self._log(f"[ FAIL ] {label} must be a whole number of pixels: {text}", "fail")
-                    return None
-                if value < 0 and key != "binarization_offset":
-                    self._log(f"[ FAIL ] {label} cannot be negative: {value}", "fail")
-                    return None
-                values[key] = value
+    def _save_settings(self, settings: dict[tuple[str, str], str]) -> bool:
+        """ Saves the settings before a run. With a name in SAVE RUN SETTINGS AS, they are saved as a new file
+            configurations/run_settings/<name>.ini (a copy of the selected file); otherwise into the selected file, unless that
+            is the default, which is never changed. Logs what is wrong and returns False if the run cannot start. """
+        name = self._value("save-as-input")
+        if name:
+            try:
+                target = settings_path(RUN_SETTINGS_DIR, name)
+            except ValueError as e:
+                self._log(f"[ FAIL ] SAVE RUN SETTINGS AS: {e}", "fail")
+                return False
+            if target.exists() and target.resolve() != self.config_path.resolve():
+                self._log(f"[ FAIL ] Run settings named '{target.stem}' already exist: select them in RUN SETTINGS, or choose another name.", "fail")
+                return False
+            if is_default(target):
+                self._log(f"[ FAIL ] {target.name} is the default and is never changed: choose another name.", "fail")
+                return False
+            changes = save_as(self.config_path, target, settings)
+            self._log(f"Run settings saved as {target}", "ok")
+        else:
+            target = self.config_path
+            changed = {k: v for k, v in settings.items() if self.config.get(*k, fallback=None) is None or self.config.get(*k).strip() != v}
+            if is_default(target):
+                if changed:
+                    self._log("[ FAIL ] The default run settings are never changed. Give a name in SAVE RUN SETTINGS AS to save the changed "
+                              "settings as new run settings: " + ", ".join(f"{key} = {value}" for (_, key), value in changed.items()), "fail")
+                    self.query_one("#save-as-input", Input).focus()
+                    return False
+                return True
+            changes = write_values(target, settings)
 
-        if values["binarization_block_size"] < 3 or values["binarization_block_size"] % 2 == 0:
-            self._log(f"[ FAIL ] The binarization block must be an odd number of 3 or more: {values['binarization_block_size']}", "fail")
-            return None
-        for dimension in ("width", "height"):
-            if values[f"max_table_{dimension}"] == 0:
-                self._log(f"[ FAIL ] Max table {dimension} must be more than 0.", "fail")
-                return None
-            if values[f"min_cell_{dimension}_threshold"] >= values[f"max_cell_{dimension}_threshold"]:
-                self._log(f"[ FAIL ] Min cell {dimension} must be below max cell {dimension}.", "fail")
-                return None
-        if values["clip_up"] + values["clip_down"] >= values["max_table_height"] or values["clip_left"] + values["clip_right"] >= values["max_table_width"]:
-            self._log("[ FAIL ] The clips leave nothing of the table: together they must be smaller than the max table size.", "fail")
-            return None
-        return {("TableAndCellDetection", key): str(value) for key, value in values.items()}
-
-    def _save_settings(self, settings: dict[tuple[str, str], str]) -> None:
-        changes = write_values(self.config_path, settings)
-        self.config = read_config(self.config_path)
         for key, old, new in changes:
             self._log(f"Saved {key} = {new}  (was {old or 'not set'})", "dim")
+        if target != self.config_path:
+            self.config_path = target
+            select = self.query_one("#run-settings-select", Select)
+            select.set_options(self._run_settings_options())
+            select.value = str(target)
+            self.query_one("#save-as-input", Input).value = ""
+        self.config = read_config(self.config_path)
+        return True
 
     # -- run / abort --
 
@@ -566,9 +604,10 @@ class MeteoSaverApp(App):
 
         self._log("\n=== PIPELINE START ===", "header")
         try:
-            self._save_settings(settings)
+            if not self._save_settings(settings):
+                return
         except (OSError, KeyError) as e:
-            self._log(f"[ FAIL ] Could not save the settings to {self.config_path}: {e}", "fail")
+            self._log(f"[ FAIL ] Could not save the settings: {e}", "fail")
             return
 
         for stage in self.stages:

@@ -24,12 +24,14 @@ log_dir = 'logs'
 logger = setup_logger(log_dir)
 
 # Module 1: Configuration
-# Load settings from user configurations. See configuration.ini file in this repository
-config = configparser.ConfigParser()
-# Adjust path to config.ini (since it's placed in the root directory)
-config_file_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'configuration.ini')
-config_file_path = os.environ.get('METEOSAVER_CONFIG', config_file_path) # Optionally, another configuration file can be selected with this environment variable
-config.read(config_file_path)
+# Load the settings: the run settings file (configurations/run_settings/) and the table settings file it names
+# (configurations/table_settings/, see table_settings in [General]), read together as one configuration.
+# By default the run settings are configurations/run_settings/run_settings_default.ini; another file can be selected with
+# the METEOSAVER_CONFIG environment variable (the dashboard does this for the run settings selected there).
+from meteosaver_app.config_file import DEFAULT_RUN_SETTINGS, crop_values, read_settings
+config_file_path = os.environ.get('METEOSAVER_CONFIG', str(DEFAULT_RUN_SETTINGS))
+config, table_settings_file = read_settings(config_file_path)
+print(f"Run settings: {config_file_path}" + (f"; table settings: {table_settings_file}" if table_settings_file else ""), flush=True)
 
 # The fine-tuned GLM-OCR model on Hugging Face, used when glm_model is not set in the configuration file
 DEFAULT_GLM_MODEL = 'GhentCDH/GLM-OCR-MeteoSaver'
@@ -86,11 +88,12 @@ def detect_table_and_cells(month_data, month_filename, station):
         binarization_offset = int(config['TableAndCellDetection'].get('binarization_offset', 6)))
 
     logger.info("Step 2: Detecting table and cells")
+    crop = crop_values(config['TableAndCellDetection'])  # pixels cut off each side of the table outline
     return table_and_cell_detection(image_in_grayscale, binarized_image, original_image, station, month_filename, transient_transcription_output_dir,
-        clip_up = int(config['TableAndCellDetection']['clip_up']), 
-        clip_down = int(config['TableAndCellDetection']['clip_down']),
-        clip_left = int(config['TableAndCellDetection']['clip_left']),
-        clip_right = int(config['TableAndCellDetection']['clip_right']),
+        clip_up = crop['crop_top'],
+        clip_down = crop['crop_bottom'],
+        clip_left = crop['crop_left'],
+        clip_right = crop['crop_right'],
         max_table_width = int(config['TableAndCellDetection']['max_table_width']),
         max_table_height = int(config['TableAndCellDetection']['max_table_height']),
         min_cell_width_threshold=int(config['TableAndCellDetection']['min_cell_width_threshold']),
@@ -105,7 +108,11 @@ def detect_table_and_cells(month_data, month_filename, station):
         line_kernel_divisor_vertical=int(config['TableAndCellDetection'].get('line_kernel_divisor_vertical', 50)),
         line_kernel_divisor_horizontal=int(config['TableAndCellDetection'].get('line_kernel_divisor_horizontal', 60)),
         line_dilation_iterations_vertical=int(config['TableAndCellDetection'].get('line_dilation_iterations_vertical', 5)),
-        line_dilation_iterations_horizontal=int(config['TableAndCellDetection'].get('line_dilation_iterations_horizontal', 5)))
+        line_dilation_iterations_horizontal=int(config['TableAndCellDetection'].get('line_dilation_iterations_horizontal', 5)),
+        deskew=config['TableAndCellDetection'].get('deskew', 'auto').split('#')[0].strip(),
+        max_deskew_angle=float(config['TableAndCellDetection'].get('max_deskew_angle', 3)),
+        deskew_start_angle=float(config['TableAndCellDetection'].get('deskew_start_angle', 0)),
+        ink_smoothing=int(config['TableAndCellDetection'].get('ink_smoothing', 3)))
 
 # Function to process each station's data
 def process_station(station):

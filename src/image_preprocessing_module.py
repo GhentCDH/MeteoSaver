@@ -44,7 +44,7 @@ def image_preprocessing(image_path, binarization_block_size=51, binarization_off
     #  The method calculates the threshold for small regions (91x91 block size) 
     # of the image using the mean of pixel intensities within that region. The threshold is then adjusted by subtracting 6. 
     # Pixels above the threshold are set to 255 (white), and those below are set to 0 (black).
-    binarized_image = cv2.adaptiveThreshold(image_in_grayscale, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY, binarization_block_size, binarization_offset)   # (51,6) by default (see configuration.ini).   (35,6) was good but make some light text disappear. 
+    binarized_image = cv2.adaptiveThreshold(image_in_grayscale, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY, binarization_block_size, binarization_offset)   # (51,6) by default (see the table settings).   (35,6) was good but make some light text disappear. 
 
    
     ## ONLY FOR VISUALIZATION PURPOSES - UNCOMMENT THE LINES BELOW 

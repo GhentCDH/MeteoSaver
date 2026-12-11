@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeteoSaver detection viewer</title>
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<div id="tooltip" hidden></div>
+<div id="app">
+  <aside id="sidebar">
+    <header>
+      <h1>Detection viewer</h1>
+    </header>
+
+    <section class="block">
+      <h2>Settings file</h2>
+      <label class="field">Table settings
+        <select id="configuration" title="Open the default or saved table settings (configurations/table_settings/)"></select>
+      </label>
+      <div id="config-path" class="muted"></div>
+    </section>
+
+    <section class="block">
+      <h2>Sheet image</h2>
+      <label class="field">Sheet
+        <div class="row">
+          <button id="prev" title="Previous sheet (←)">‹</button>
+          <select id="sheet"></select>
+          <button id="next" title="Next sheet (→)">›</button>
+        </div>
+      </label>
+      <button id="add-images" class="wide">Add images…</button>
+      <input id="file-input" type="file" accept="image/*" multiple hidden>
+    </section>
+
+    <section class="block">
+      <h2>Detection method</h2>
+      <select id="detector" class="wide"></select>
+    </section>
+
+    <section class="block">
+      <h2>Display</h2>
+      <div class="segmented" id="view">
+        <button data-view="sheet" title="Whole sheet, with the detected table and its crop (t)">Whole sheet</button>
+        <button data-view="table" title="The cropped table, with the detected cells (t)">Cropped table</button>
+      </div>
+      <label class="field">View
+        <select id="layer" title="The image shown: the original or one of the intermediate steps"></select>
+      </label>
+      <div class="field">Overlays</div>
+      <div id="overlays" class="checks"></div>
+    </section>
+
+    <div id="params"></div>
+
+    <details id="unused" class="block">
+      <summary>Settings this method ignores</summary>
+      <div id="unused-list"></div>
+    </details>
+
+    <footer>
+      <h2>Save</h2>
+      <input id="config-name" type="text" placeholder="Name of these table settings" spellcheck="false"
+             title="Saved as configurations/table_settings/<name>.ini (the default is never changed)">
+      <div class="row">
+        <button id="reset" title="Back to the values of the opened table settings">Reset all</button>
+        <button id="save" class="primary">Save table settings</button>
+      </div>
+    </footer>
+  </aside>
+
+  <main id="main">
+    <svg id="canvas">
+      <g id="world">
+        <image id="background" preserveAspectRatio="none"></image>
+        <g id="overlay"></g>
+      </g>
+      <g id="measure"></g>
+    </svg>
+    <div id="status" class="panel"></div>
+    <div id="stats" class="panel"></div>
+    <div id="toast" hidden></div>
+    <div id="drop-hint" hidden>Drop images to add them</div>
+    <div id="help" class="panel muted">Scroll to zoom · drag to pan · shift+drag to measure · f fit · t whole sheet/cropped table · ←/→ sheet</div>
+    <div id="scale" class="panel" title="Scale bar in pixels of the full-size image (the pixels all the settings are given in)">
+      <div id="scale-bar"></div>
+      <div id="scale-text"></div>
+      <div id="cursor-pos" class="muted"></div>
+    </div>
+  </main>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>
