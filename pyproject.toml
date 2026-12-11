@@ -26,6 +26,7 @@ dependencies = [
 
 [project.scripts]
 meteosaver = "tui:main"
+table_settings = "heuristic_viewer:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -36,5 +37,5 @@ build-backend = "hatchling.build"
 # (hatchling rather than setuptools: the empty setup.py in the project root would otherwise be run instead of this file)
 [tool.hatch.build.targets.wheel]
 sources = ["src"]
-include = ["src/tui.py", "src/image_discovery.py", "src/meteosaver_app"]
+include = ["src/tui.py", "src/heuristic_viewer.py", "src/image_discovery.py", "src/meteosaver_app"]
 dev-mode-dirs = ["src"]

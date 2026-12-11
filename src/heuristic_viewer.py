@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """
-MeteoSaver detection viewer: shows, instantly, what the table settings (table and cell detection, row grouping) do to the
-detection of the table and its cells. Change a value with its slider and the sheet is detected again with the real pipeline code
+MeteoSaver Table Structure Recognition Settings (the detection viewer): shows, instantly, what the table settings (table and
+cell detection, row grouping) do to the detection of the table and its cells. Change a value with its slider and the sheet is detected again with the real pipeline code
 (table_and_cell_detection_model.py); the result is drawn over the sheet, together with the intermediate steps of the detection.
 
 The table settings are files in configurations/table_settings/ (see meteosaver_app/config_file.py). The viewer always starts
@@ -10,8 +10,9 @@ with the new values, to configurations/table_settings/<name>.ini (comments are k
 the viewer, and chosen for a run in the dashboard (TABLE SETTINGS), or with table_settings = <name> in the run settings.
 
 Usage (in the main project directory):
-    uv run python src/heuristic_viewer.py
-    uv run python src/heuristic_viewer.py path/to/sheet1.jpg path/to/sheet2.jpg
+    uv run table_settings
+    uv run table_settings path/to/sheet1.jpg path/to/sheet2.jpg
+or, equivalently, uv run python src/heuristic_viewer.py with the same arguments.
 Without image paths, the sheets in full_datadir of the default run settings are listed. Images can also be dropped onto the page.
 
 The page is served on 127.0.0.1 only, and every request has to carry the random token that is in the printed link.
@@ -694,7 +695,7 @@ def serve(app: ViewerApp, port=0, open_browser=True):
     server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app, token))
     server.daemon_threads = True
     url = f"http://127.0.0.1:{server.server_address[1]}/#token={token}"
-    print(f"MeteoSaver detection viewer: {url}", flush=True)
+    print(f"MeteoSaver Table Structure Recognition Settings: {url}", flush=True)
     print(f"Starting from {app.base_config}; table settings are saved in {app.configurations_dir}/  ({len(app.sheets)} images)")
     print("Press Ctrl+C to stop.", flush=True)
     if open_browser:
@@ -708,7 +709,7 @@ def serve(app: ViewerApp, port=0, open_browser=True):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="MeteoSaver detection viewer: tune the table and cell detection settings")
+    parser = argparse.ArgumentParser(description="MeteoSaver Table Structure Recognition Settings: tune the table and cell detection settings")
     parser.add_argument("images", nargs="*", type=Path, help="Images of sheets (default: the sheets in full_datadir of the default run settings)")
     parser.add_argument("--port", type=int, default=0, help="Port (default: a free one)")
     parser.add_argument("--no-browser", action="store_true", help="Do not open the page in the browser")

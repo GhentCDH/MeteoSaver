@@ -27,13 +27,13 @@ of files:
 | Folder | What it holds | Edited with |
 | --- | --- | --- |
 | `configurations/run_settings/` | Run settings: directories, OCR/HTR model, QA/QC, data formatting, run mode | the dashboard |
-| `configurations/table_settings/` | Table settings: the layout of the sheets (table and cell detection, row grouping) | the detection viewer |
+| `configurations/table_settings/` | Table settings: the layout of the sheets (table and cell detection, row grouping) | the Table Structure Recognition Settings |
 
 Each folder has a default, `run_settings_default.ini` and
 `table_settings_default.ini`. **Do not change the defaults**: they are the
 starting point of every configuration, and MeteoSaver never writes to them.
 Make a copy under another name in the same folder (or save one from the
-dashboard or the viewer) and change that. A run settings file names the
+dashboard or the Table Structure Recognition Settings) and change that. A run settings file names the
 table settings it uses with `table_settings = <name>` in `[General]`.
 
 In your run settings, check at minimum:
@@ -50,7 +50,7 @@ In your run settings, check at minimum:
   layout, and date settings for your data.
 
 The table settings (cropping, table and cell dimensions, line removal, row
-grouping) are easiest to tune with the detection viewer, see
+grouping) are easiest to tune with the Table Structure Recognition Settings, see
 [Tune the table and cell detection](#tune-the-table-and-cell-detection).
 
 Paths are interpreted from the directory in which the command is run, so run
@@ -67,13 +67,15 @@ The terminal dashboard is the easiest way to run MeteoSaver:
 uv run meteosaver
 ```
 
-The dashboard lets you choose the run settings and the table settings, review
-the most important run settings, choose the stages to run, start the
-pipeline, and follow its progress and log output. Changed settings are saved
+The dashboard shows, from top to bottom, the paths (images and results), the
+stages to run, and the settings: the table settings first (with a
+**TABLE STRUCTURE RECOGNITION SETTINGS** button that opens the page to tune
+them), then the run settings with their OCR and QA/QC values. Start the
+pipeline and follow its progress and log output on the right. Changed settings are saved
 when a run starts: into the selected run settings file, or, for the default
 (which is never changed), only as new run settings under the name given in
 **SAVE RUN SETTINGS AS**. The table settings are only chosen in the dashboard;
-they are tuned in the detection viewer. Settings not shown in the dashboard
+they are tuned in the Table Structure Recognition Settings. Settings not shown in the dashboard
 are edited in a copy of the run settings file.
 
 ![1793700026809](assets/README/1793700026809.png)
@@ -94,13 +96,17 @@ uv run python src/tui.py
 
 ## Tune the table and cell detection
 
-The detection viewer shows, instantly, what the table settings do to the
-detection of the table and its cells:
+The Table Structure Recognition Settings (the detection viewer) show,
+instantly, what the table settings do to the detection of the table and its
+cells. Open them with the **TABLE STRUCTURE RECOGNITION SETTINGS** button in
+the dashboard, or on their own:
 
 ```bash
-uv run python src/heuristic_viewer.py
-uv run python src/heuristic_viewer.py path/to/sheet1.jpg path/to/sheet2.jpg
+uv run table_settings
+uv run table_settings path/to/sheet1.jpg path/to/sheet2.jpg
 ```
+
+(equivalently `uv run python src/heuristic_viewer.py`, with the same arguments).
 
 It opens a page in the browser (served on `127.0.0.1` only) with a slider for
 each setting. Every change runs the real detection code again on the selected
@@ -240,7 +246,8 @@ machine-specific paths still need to be updated.
 - [`src/main.py`](src/main.py): command-line pipeline.
 - [`src/tui.py`](src/tui.py): terminal dashboard entry point.
 - [`src/heuristic_viewer.py`](src/heuristic_viewer.py) and
-  [`src/heuristic_viewer_static/`](src/heuristic_viewer_static/): detection viewer.
+  [`src/heuristic_viewer_static/`](src/heuristic_viewer_static/): Table Structure Recognition
+  Settings (detection viewer).
 - [`src/meteosaver_app/`](src/meteosaver_app/): dashboard implementation,
   pipeline runner, and reading and saving of the settings files.
 - [`configurations/`](configurations/): run settings and table settings.

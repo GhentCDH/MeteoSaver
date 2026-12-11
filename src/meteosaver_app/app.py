@@ -1,12 +1,16 @@
 """ MeteoSaver dashboard: edits the main run settings and runs the enabled modules in one subprocess, streaming its log.
 
 The settings are in configurations/ (see config_file.py): the run settings are edited here; the table settings (table and cell
-detection, row grouping) are chosen here but tuned in the detection viewer (src/heuristic_viewer.py). The two default files are
+detection, row grouping) are chosen here but tuned in the Table Structure Recognition Settings (src/heuristic_viewer.py, started
+with the button under TABLE SETTINGS or with uv run table_settings). The two default files are
 never changed: changed run settings are saved under a name, as configurations/run_settings/<name>.ini. """
 
 import os
 import subprocess
+import sys
+import threading
 import time
+import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -57,6 +61,9 @@ from meteosaver_app.theme import (
 OCR_MODELS = ["GLM-OCR", "Tesseract-OCR", "EasyOCR"]
 
 # The run settings shown in the dashboard as text fields: (widget id, section, key, fallback)
+VIEWER_SCRIPT = REPO_ROOT / "src" / "heuristic_viewer.py"  # the Table Structure Recognition Settings
+VIEWER_PREFIX = "[TSR]  "  # marks the output of the Table Structure Recognition Settings in the log
+
 TEXT_SETTINGS = [
     ("glm-model-input", "Transcription", "glm_model", DEFAULT_GLM_MODEL),
     ("glm-batch-input", "Transcription", "glm_batch_size", "64"),
@@ -163,6 +170,17 @@ class MeteoSaverApp(App):
         height: auto;
         margin-top: 1;
         align: center middle;
+    }}
+
+    .subsection-title {{
+        text-style: bold;
+        color: {ACCENT};
+        margin-top: 1;
+    }}
+
+    #table-structure-btn {{
+        width: 100%;
+        margin-bottom: 1;
     }}
 
     Input {{
@@ -308,6 +326,11 @@ class MeteoSaverApp(App):
         self._errors: list[tuple[str, list[str]]] = []  # (where it happened, lines of the error) per error of this run
         self._in_error = False  # whether the previous output line belonged to an error
         self._progress_text = ""
+        self._viewer: subprocess.Popen | None = None  # the Table Structure Recognition Settings, once started
+        self._viewer_url: str | None = None
+        self._is_quitting = False
+        self._table_settings_timer: Timer | None = None
+        self._shown_table_settings: list[tuple[str, str]] = []
 
     # -- layout --
 
@@ -323,16 +346,6 @@ class MeteoSaverApp(App):
                 banner.id = "banner"
                 yield banner
                 with VerticalScroll(id="controls-scroll"):
-                    with Vertical(classes="panel", id="settings-panel"):
-                        yield Label("SETTINGS", classes="panel-title")
-                        yield Label("RUN SETTINGS (configurations/run_settings/)")
-                        yield Select(self._run_settings_options(), value=str(self.config_path), allow_blank=False, id="run-settings-select")
-                        yield Label("TABLE SETTINGS (configurations/table_settings/)")
-                        yield Select(self._table_settings_options(), value=self._table_settings_name(), allow_blank=False, id="table-settings-select")
-                        yield Label("tuned in the detection viewer: uv run python src/heuristic_viewer.py", classes="hint")
-                        yield Label("SAVE RUN SETTINGS AS (name)")
-                        yield ClipboardInput(placeholder="required to change the default run settings", id="save-as-input")
-
                     with Vertical(classes="panel", id="paths-panel"):
                         yield Label("PATHS", classes="panel-title")
                         yield Label("IMAGES (input dir, searched with all folders in it)")
@@ -351,8 +364,17 @@ class MeteoSaverApp(App):
                                 yield stage.status
                         yield Label("", id="progress")
 
-                    with Vertical(classes="panel"):
-                        yield Label("OCR", classes="panel-title")
+                    with Vertical(classes="panel", id="settings-panel"):
+                        yield Label("SETTINGS", classes="panel-title")
+                        yield Label("TABLE SETTINGS (configurations/table_settings/)")
+                        yield Select(self._table_settings_options(), value=self._table_settings_name(), allow_blank=False, id="table-settings-select")
+                        yield Button("TABLE STRUCTURE RECOGNITION SETTINGS", id="table-structure-btn")
+                        yield Label("RUN SETTINGS (configurations/run_settings/)")
+                        yield Select(self._run_settings_options(), value=str(self.config_path), allow_blank=False, id="run-settings-select")
+                        yield Label("SAVE RUN SETTINGS AS (name)")
+                        yield ClipboardInput(placeholder="required to change the default run settings", id="save-as-input")
+
+                        yield Label("OCR", classes="subsection-title")
                         yield Label("OCR/HTR model")
                         yield Select([(model, model) for model in dict.fromkeys(OCR_MODELS + [ocr_model])],
                                      value=ocr_model, allow_blank=False, id="ocr-model-select")
@@ -361,8 +383,7 @@ class MeteoSaverApp(App):
                         yield Label("GLM-OCR batch size")
                         yield ClipboardInput(value=self._setting("Transcription", "glm_batch_size", "64"), id="glm-batch-input")
 
-                    with Vertical(classes="panel"):
-                        yield Label("QA/QC", classes="panel-title")
+                        yield Label("QA/QC", classes="subsection-title")
                         yield Label("Maximum temperature (°C)")
                         yield ClipboardInput(value=self._setting("QAQC", "max_temperature_threshold"), id="max-temperature-input")
                         yield Label("Minimum temperature (°C)")
@@ -424,7 +445,7 @@ class MeteoSaverApp(App):
     def _after_splash(self, _result: object = None) -> None:
         self._log("=== SYSTEM CHECK ===", "header")
         self._log(f"Run settings: {self.config_path}", "dim")
-        self._log(f"Table settings: {self._table_settings_name()}.ini (tune them with: uv run python src/heuristic_viewer.py)", "dim")
+        self._log(f"Table settings: {self._table_settings_name()}.ini (tune them with the TABLE STRUCTURE RECOGNITION SETTINGS button, or: uv run table_settings)", "dim")
         self._check_images(self._path(self._value("images-input")))
 
         ocr_model = self.query_one("#ocr-model-select", Select).value
@@ -586,6 +607,65 @@ class MeteoSaverApp(App):
             self._start_pipeline()
         elif event.button.id == "abort-btn":
             self._abort_pipeline()
+        elif event.button.id == "table-structure-btn":
+            self._open_table_structure_settings()
+
+    def _open_table_structure_settings(self) -> None:
+        """ Starts the Table Structure Recognition Settings (the detection viewer, src/heuristic_viewer.py), which opens its
+            page in the browser. While it runs, the button opens the same page again instead of starting a second one. """
+        if self._viewer is not None and self._viewer.poll() is None:
+            if self._viewer_url:
+                webbrowser.open(self._viewer_url)
+                self._log(f"Table Structure Recognition Settings: {self._viewer_url}", "dim")
+            return
+        try:
+            self._viewer = subprocess.Popen(
+                [sys.executable, str(VIEWER_SCRIPT)], cwd=REPO_ROOT, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            )
+        except OSError as e:
+            self._log(f"[ FAIL ] Could not start the Table Structure Recognition Settings: {e}", "fail")
+            return
+        self._viewer_url = None
+        self._log("Starting the Table Structure Recognition Settings, the page opens in the browser...", "dim")
+        if self._table_settings_timer is None:
+            # Table settings saved in the viewer appear in TABLE SETTINGS without restarting the dashboard
+            self._table_settings_timer = self.set_interval(2.0, self._refresh_table_settings)
+        threading.Thread(target=self._watch_viewer, args=(self._viewer,), daemon=True).start()
+
+    def _refresh_table_settings(self) -> None:
+        select = self.query_one("#table-settings-select", Select)
+        options = self._table_settings_options()
+        if options != self._shown_table_settings:
+            value = select.value
+            self._shown_table_settings = options
+            select.set_options(options)
+            select.value = value if value in [v for _, v in options] else self._table_settings_name()
+
+    def _watch_viewer(self, viewer: subprocess.Popen) -> None:
+        """ Reads the output of the viewer (in a thread) and writes all of it to the log, marked with VIEWER_PREFIX, so that
+            its messages and errors (such as a detection that fails on a sheet) are seen in the dashboard. """
+        in_traceback = False
+        for line in viewer.stdout:
+            line = line.rstrip()
+            if not line or line.startswith("Press Ctrl+C"):  # the viewer is stopped together with the dashboard
+                continue
+            if "http://" in line and self._viewer_url is None:
+                self._viewer_url = line[line.index("http://"):].strip()
+                self.call_from_thread(self._log, f"[ OK ]  Table Structure Recognition Settings: {self._viewer_url}", "ok")
+                continue
+            # A traceback is printed as a block: its continuation lines are indented, its last line is the exception
+            in_traceback = line.startswith("Traceback") or (in_traceback and line.startswith((" ", "\t")))
+            style = "fail" if in_traceback or (line and not line.startswith(" ") and "Error" in line.split(":")[0]) else classify_line(line)
+            self.call_from_thread(self._log, f"{VIEWER_PREFIX}{line}", style or "dim")
+        returncode = viewer.wait()
+        if self._is_quitting:
+            return
+        if returncode in (0, -15):
+            self.call_from_thread(self._log, f"{VIEWER_PREFIX}stopped", "dim")
+        else:
+            self.call_from_thread(self._log, f"[ FAIL ] The Table Structure Recognition Settings stopped (exit code {returncode}), see the output above.", "fail")
 
     def _set_status(self, stage: Stage, text: str, css_class: str) -> None:
         stage.status.set_classes(f"stage-status {css_class}")
@@ -805,6 +885,8 @@ class MeteoSaverApp(App):
         self.query_one("#abort-btn", Button).disabled = True
 
     def action_quit(self) -> None:
-        if self._process is not None and self._process.poll() is None:
-            self._process.terminate()
+        self._is_quitting = True
+        for process in (self._process, self._viewer):
+            if process is not None and process.poll() is None:
+                process.terminate()
         self.exit()

@@ -3,7 +3,8 @@
 MeteoSaver dashboard: set the main run settings and run the modules from the terminal.
 
 The run settings are in configurations/run_settings/ (the default, run_settings_default.ini, is never changed: changed settings
-are saved under a name); the table settings they use are chosen here and tuned in the detection viewer (src/heuristic_viewer.py).
+are saved under a name); the table settings they use are chosen here and tuned in the Table Structure Recognition Settings
+(src/heuristic_viewer.py, uv run table_settings).
 
 Usage (in the main project directory):
     uv run meteosaver
