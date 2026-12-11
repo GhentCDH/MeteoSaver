@@ -529,12 +529,9 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
     else:
         table_img_bin = table # detected table as a binary image
 
-    # Save the binary image for use later in detecting text
-    save_dir = os.path.join(transient_transcription_output_dir, station)
-    os.makedirs(save_dir, exist_ok=True)  # Ensure the directory exists
-    save_path = os.path.join(save_dir, 'table_binarized.jpg')
-    cv2.imwrite(save_path, table_img_bin)
-    
+    # The binarized table as a 3-channel image, for the next modules (detected_table_cells[1]). It used to be written to
+    # table_binarized.jpg and read back, which took time without changing anything: the transcription only uses its size.
+    image_with_all_bounding_boxes = cv2.cvtColor(table_img_bin, cv2.COLOR_GRAY2BGR)
 
 
     ## STEP 2: DETECT THE HORIZONTAL AND VERTICAL LINES OF THE TABLE
@@ -798,9 +795,6 @@ def table_and_cell_detection(image_in_grayscale, binarized_image, original_image
     ## Here we draw contours around the remaining detected blobs in order to detect text in the table
     result = cv2.findContours(image_with_word_blobs, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
     contours = result[0]
-    # Original image of table in binarized format
-    image_with_all_bounding_boxes = cv2.imread(save_path)
-
     # Make a copy of the original image to overlay contours without modifying the original
     table_img_bin_overlayed_with_contours = table_img_bin.copy()
     # Convert the grayscale image to RGB to support colored bounding boxes
